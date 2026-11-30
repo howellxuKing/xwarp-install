@@ -80,7 +80,7 @@ class ToolsTests(unittest.TestCase):
             subprocess.run(["openssl","genpkey","-algorithm","RSA","-out",str(other)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             with self.assertRaises(ValueError): certificates.matched_pair(cert,other,"test.example")
     def test_release_rejects_wrong_repository_and_mutable_tag(self):
-        manifest=dict(format=1,platform="linux/amd64",images={"backend":"ghcr.io/howellxuking/xwarp@sha256:"+"a"*64,"ui":"ghcr.io/howellxuking/xwarp-ui@sha256:"+"b"*64,"core":"jonssonyan/trojan-panel-core@sha256:"+"c"*64})
+        manifest=dict(format=1,platform="linux/amd64",images={"backend":"ghcr.io/howellxuking/xwarp@sha256:"+"a"*64,"ui":"ghcr.io/howellxuking/xwarp-ui@sha256:"+"b"*64,"core":"ghcr.io/howellxuking/trojan-panel-core@sha256:"+"c"*64})
         self.assertEqual(len(release.references(manifest)),3)
         manifest["images"]["backend"]="ghcr.io/attacker/backend@sha256:"+"a"*64
         with self.assertRaises(ValueError):release.references(manifest)

@@ -7,7 +7,7 @@ def references(manifest):
     if manifest.get("format")!=1 or manifest.get("platform")!="linux/amd64":
         raise ValueError("Unsupported release manifest")
     images=manifest["images"]
-    expected={"backend":"ghcr.io/howellxuking/xwarp", "ui":"ghcr.io/howellxuking/xwarp-ui", "core":"jonssonyan/trojan-panel-core"}
+    expected={"backend":"ghcr.io/howellxuking/xwarp", "ui":"ghcr.io/howellxuking/xwarp-ui", "core":"ghcr.io/howellxuking/trojan-panel-core"}
     result={}
     for name,repository in expected.items():
         value=validate_image(images[name])
