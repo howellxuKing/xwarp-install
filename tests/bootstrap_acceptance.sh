@@ -14,7 +14,7 @@ main() { echo 'BOOTSTRAP_MENU_READY'; }
 MOCK
 python3 - "$fixture/source/release.json" <<'PY'
 import json,sys
-images={"backend":"ghcr.io/howellxuking/xwarp", "ui":"ghcr.io/howellxuking/xwarp-ui", "core":"jonssonyan/trojan-panel-core"}
+images={"backend":"ghcr.io/howellxuking/xwarp", "ui":"ghcr.io/howellxuking/xwarp-ui", "core":"ghcr.io/howellxuking/trojan-panel-core"}
 open(sys.argv[1],"w").write(json.dumps(dict(format=1,platform="linux/amd64",images={k:v+"@sha256:"+"a"*64 for k,v in images.items()})))
 PY
 tar -czf "$fixture/source.tar.gz" --transform='s,^,checkout/,' -C "$fixture/source" .
