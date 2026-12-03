@@ -21,6 +21,8 @@ class ToolsTests(unittest.TestCase):
         self.assertIn("auth_request /_entry_check", panel)
         self.assertNotIn("auth_request", subscription)
         self.assertIn("/api/auth/subscribe/", subscription)
+        self.assertIn("proxy_pass http://127.0.0.1:8081", subscription)
+        self.assertNotIn("127.0.0.1:8083", rendered)
         self.assertIn("window.__XWARP_BASE__", panel)
         self.assertNotIn("301", rendered)
         self.assertIn("listen [::]:", rendered)

@@ -59,9 +59,12 @@ def upgrade_spec(snapshot, image, image_config, backend_bind=None):
     # Use the new release's executable wrapper; retain runtime env and host mounts.
     updated["Config"]["Entrypoint"] = image_config.get("Entrypoint") or []
     updated["Config"]["Cmd"] = image_config.get("Cmd") or []
-    if updated["Name"].lstrip("/") == "trojan-panel" and backend_bind is not None:
-        env = [item for item in updated["Config"].get("Env", []) if not item.startswith("XWARP_API_BIND=")]
-        updated["Config"]["Env"] = env + ["XWARP_API_BIND=" + backend_bind]
+    if updated["Name"].lstrip("/") == "trojan-panel":
+        from public_surface import env_with_public_listen
+        env = env_with_public_listen(updated["Config"].get("Env") or [])
+        if backend_bind is not None:
+            env = [item for item in env if not item.startswith("XWARP_API_BIND=")] + ["XWARP_API_BIND=" + backend_bind]
+        updated["Config"]["Env"] = env
     if updated["Name"].lstrip("/") == "trojan-panel-ui":
         for mount in updated.get("Mounts", []):
             if mount["Destination"] == "/etc/nginx/conf.d/default.conf":
@@ -127,6 +130,15 @@ def main():
                 current = json.loads(run(["docker", "inspect"] + list(plans)))
                 if all(s["State"]["Running"] and s["RestartCount"] == 0 for s in current) and ("trojan-panel" not in plans or backend_healthy(backend_bind)):
                     print("Containers remain running. Node and subscription acceptance still require explicit functional tests.")
+                    if "trojan-panel" in plans:
+                        try:
+                            from public_surface import commit_origin_if_ready
+                            if commit_origin_if_ready("/tpdata/trojan-panel/config/gateway.json", ""):
+                                print("443 answered the allowlist. subscription_base now uses https on port 443.")
+                            else:
+                                print("subscription_base was not written. Port 443 did not answer the public allowlist.")
+                        except Exception as error:
+                            print("subscription_base was not written: " + str(error))
                     return
             time.sleep(2)
         raise RuntimeError("New containers failed the startup check")

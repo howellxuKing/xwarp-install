@@ -65,7 +65,10 @@ def render(config):
         {proxy}/api/auth/entry/open;
     }}'''
     camouflage = "" if simple else "location / { root /tpdata/web; index index.html; try_files $uri $uri/ =404; }"
-    return f'''# Generated private gateway. Subscription never inherits the panel gate.
+    frontend = config.get("public_frontend") or "nginx"
+    if frontend not in ("nginx", "caddy"):
+        raise ValueError("Unsupported public frontend")
+    panel = f'''# Generated private gateway. Subscription never inherits the panel gate.
 server {{
     listen {panel_port} ssl;
     listen [::]:{panel_port} ssl;
@@ -88,7 +91,19 @@ server {{
     }}
     {camouflage}
 }}
-server {{
+'''
+    # Caddy owns 443 on installs that only redirect port 80. Nginx must not bind it too.
+    if frontend == "caddy":
+        return panel
+    if sub_port == 443:
+        from public_surface import nginx_public_server
+        public_port = port(config.get("public_port", 8083))
+        admin_port = port(config.get("backend_port", 8081))
+        if public_port in (panel_port, sub_port, admin_port):
+            raise ValueError("Public API port collides with the panel, 443, or the admin API")
+        extra = ("    " + knock) if knock else ""
+        return panel + nginx_public_server(subscription_domain, sub_cert, sub_key, "127.0.0.1:" + str(public_port), extra)
+    return panel + f'''server {{
     listen {sub_port} ssl;
     listen [::]:{sub_port} ssl;
     server_name {subscription_domain};
@@ -141,6 +156,7 @@ def main():
     parser.add_argument("--entry-key", action="store_true")
     parser.add_argument("--simple-panel", action="store_true", help="Use the panel root without an entry key")
     parser.add_argument("--knock", action="store_true")
+    parser.add_argument("--public-frontend", choices=("nginx", "caddy"), help="Who serves the public 443 site")
     args = parser.parse_args()
     state = Path(args.state)
     old = json.loads(state.read_text()) if state.exists() else {}
@@ -166,7 +182,9 @@ def main():
         "subscription_certificate": args.subscription_certificate or args.certificate,
         "subscription_private_key": args.subscription_private_key or args.private_key,
         "entry_key_enabled": False if args.simple_panel else (args.entry_key or old.get("entry_key_enabled", False)), "knock_enabled": args.knock,
-        "subscription_base": "https://" + sub_domain + (":" + str(args.subscription_port) if args.subscription_port != 443 else ""),
+        # Committed by public_surface.py only after port 443 answers the allowlist.
+        "subscription_base": "",
+        "public_frontend": args.public_frontend or old.get("public_frontend") or "nginx",
     }
     rendered = render(config)
     from certificates import matched_pair
@@ -179,6 +197,7 @@ def main():
     write_private(args.output, rendered)
     write_private(state, json.dumps(config, indent=2) + "\n")
     print("Private gateway files generated. Validate nginx configuration before reloading.")
+    print("subscription_base was not written. It is set to https://<domain> only after port 443 answers the public allowlist.")
     print("The installer will display the complete panel entry after nginx validation and reload.")
 
 
