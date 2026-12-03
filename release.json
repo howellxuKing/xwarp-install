@@ -1,18 +1,18 @@
 {
   "format": 1,
-  "version": "v2.5.10",
+  "version": "v2.5.11",
   "platform": "linux/amd64",
   "images": {
-    "backend": "ghcr.io/howellxuking/xwarp@sha256:03f6f3303c924eadecc93c3c06739c866c990df8f19f65abb8c29bfe643de32d",
+    "backend": "ghcr.io/howellxuking/xwarp@sha256:fa8baf85cc1beed82e3baf450bbebc14b4f23cb21b2fffb070f266a92915349f",
     "ui": "ghcr.io/howellxuking/xwarp-ui@sha256:f241613d3ea897280b1d1010bfdd72a55e406940b2d0a2cb05b30d7ad00bd616",
     "core": "ghcr.io/howellxuking/trojan-panel-core@sha256:47a8b8685017e4b047ac531ec119f6c6f0a23ce2135e24a09ca6b2a5a1f2953e"
   },
   "commits": {
-    "backend": "e305f0aed9111c53630c7ca299be927292d8f15f",
+    "backend": "5dde646b4bf97bfb9e47ab6e8bae38ece8521443",
     "ui": "93f0a55ad10a381dfbdb65150287a06bc033a5e1"
   },
   "checks": {
-    "backend": "https://github.com/howellxuKing/xwarp/actions/runs/45778161959",
+    "backend": "https://github.com/howellxuKing/xwarp/actions/runs/47050711614",
     "ui": "https://github.com/howellxuKing/xwarp-ui/actions/runs/45778162418"
   }
 }
