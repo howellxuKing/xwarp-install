@@ -59,7 +59,13 @@ class SimplePanelTests(unittest.TestCase):
         self.assertNotIn("auth_request", panel)
         self.assertNotIn("location = /_entry", panel)
         self.assertIn("/api/auth/subscribe/ { return 404; }", panel)
+        self.assertIn("proxy_pass http://127.0.0.1:8081", panel)
         self.assertIn("location ^~ /api/ { return 404; }", subscription)
+        self.assertIn("proxy_pass http://127.0.0.1:8083", subscription)
+        self.assertNotIn("127.0.0.1:8081", subscription)
+        self.assertNotIn("trojan-panel-ui", subscription)
+        self.assertNotIn("__XWARP_BASE__", subscription)
+        self.assertIn("location = /register", subscription)
         self.assertIn("root /tpdata/web", subscription)
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "gateway.json"

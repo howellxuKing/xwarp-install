@@ -51,6 +51,8 @@ services:
       - "redis_port=6378"
       - "redis_pass=${redis_pass}"
       - "server_port=8081"
+      - "XWARP_PUBLIC_LISTEN=1"
+      - "XWARP_PUBLIC_BIND=127.0.0.1"
 
   trojan-panel-ui:
     image: ${XWARP_UI_IMAGE:?Provide a reviewed UI repository@sha256 digest}

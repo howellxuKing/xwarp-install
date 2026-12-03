@@ -139,6 +139,12 @@ security_tool() {
       flock --nonblock /run/xwarp-maintenance.lock python3 "$XWARP_INSTALL_DIR/tools/$tool" "$@"
       return $?
       ;;
+    public_surface.py)
+      if [[ "${1:-}" != "--apply" ]]; then
+        python3 "$XWARP_INSTALL_DIR/tools/$tool" "$@"
+        return $?
+      fi
+      ;&
     snapshot.py|upgrade.py)
       # A client can reach SSH through the very core that this task stops.
       # systemd owns the worker so a disconnected terminal cannot kill recovery.
@@ -187,7 +193,7 @@ protect_new_core() {
 }
 
 show_panel_access() {
-  if [[ -f /tpdata/trojan-panel/config/gateway.json ]]; then
+  if [[ -f /tpdata/trojan-panel/config/gateway.json ]] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("panel_domain") else 1)' /tpdata/trojan-panel/config/gateway.json; then
     # Print only to the installer's terminal, never to a maintenance worker log.
     security_tool panel_access.py "$@"
   elif [[ -f "${UI_NGINX_CONFIG:-/nonexistent}" ]] && grep -Eq '^\s*server_name\s+[^; ]+;' "${UI_NGINX_CONFIG}" && ! grep -Eq '^\s*server_name\s+localhost;' "${UI_NGINX_CONFIG}"; then
@@ -227,6 +233,9 @@ secure_gateway() {
     panel_port=$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); p=set(re.findall(r"(?m)^\s*listen\s+(?:\[::\]:)?(\d+)",s)); print(p.pop() if len(p)==1 else "")' "${UI_NGINX_CONFIG}") || return 1
   fi
   [[ -z "$panel_port" ]] || args+=(--panel-port "$panel_port")
+  if [[ -s ${CADDY_CONFIG} ]] && { [[ ! -f ${UI_NGINX_CONFIG} ]] || ! grep -Eq '^[[:space:]]*listen[[:space:]]+(\[::\]:)?443([^0-9]|$)' "${UI_NGINX_CONFIG}"; }; then
+    args+=(--public-frontend caddy)
+  fi
   if [[ "$entry_mode" == 1 || ( -z "$entry_mode" && ! -f /tpdata/trojan-panel/config/gateway.json ) ]]; then
     args+=(--simple-panel)
   elif [[ "$entry_mode" == 2 ]]; then
@@ -243,6 +252,8 @@ secure_gateway() {
     return 1
   fi
   docker exec trojan-panel-ui nginx -s reload || return 1
+  # Proxy first. subscription_base is written only if 443 then answers the allowlist.
+  security_tool public_surface.py --apply --domain "$panel_domain" || echo "Public 443 site was not finished. The panel port was not changed, and subscription_base was not written." >&2
   show_panel_access
 }
 install_security_units() {
@@ -764,6 +775,16 @@ caddy2_https_config() {
     }
 }
 EOF
+  install_public_caddy_site || return 1
+}
+
+install_public_caddy_site() {
+  [[ -f "$XWARP_INSTALL_DIR/tools/public_surface.py" ]] || { echo "Caddy public site tool is missing." >&2; return 1; }
+  python3 "$XWARP_INSTALL_DIR/tools/public_surface.py" \
+    --patch-caddy "$CADDY_CONFIG" \
+    --domain "$domain" \
+    --web-root "${WEB_PATH%/}" \
+    --register-page "${WEB_PATH%/}/register/index.html"
 }
 
 # Caddy2 https automatic application and renewal certificate configuration file
@@ -892,6 +913,7 @@ caddy2_https_auto_config() {
     }
 }
 EOF
+  install_public_caddy_site || return 1
 }
 
 # Install Caddy2
@@ -1394,6 +1416,8 @@ install_trojan_panel() {
         -e "redis_port=${redis_port}" \
         -e "redis_pass=${redis_pass}" \
         -e "server_port=${trojan_panel_port}" \
+        -e "XWARP_PUBLIC_LISTEN=1" \
+        -e "XWARP_PUBLIC_BIND=127.0.0.1" \
         "$XWARP_PINNED_IMAGE"
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel$" -f "status=running") ]]; then
@@ -2113,8 +2137,9 @@ main() {
   echo_content yellow "30. Server health report"
   echo_content yellow "31. Install health/certificate timers"
   echo_content yellow "32. Enable optional 12-hour panel IP gate"
+  echo_content yellow "33. Enable public registration and subscription on port 443"
   echo_content yellow "0. Quit"
-  read_menu_choice selectInstall_type "Please choose (0=quit): " 0 32 || return 0
+  read_menu_choice selectInstall_type "Please choose (0=quit): " 0 33 || return 0
   case ${selectInstall_type} in
   1)
     install_docker
@@ -2225,6 +2250,7 @@ main() {
   30) security_tool diagnostics.py ;;
   31) install_security_units timers ;;
   32) install_security_units knock ;;
+  33) security_tool public_surface.py --apply ;;
   0) return 0 ;;
   *) echo_content red "No such option" ;;
   esac

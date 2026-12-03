@@ -43,16 +43,18 @@ def collect(state="/tpdata/trojan-panel/config/gateway.json"):
             report["warnings"].append("Docker状态无法读取或未找到项目容器")
     if Path(state).exists():
         config = json.loads(Path(state).read_text())
-        for label, path in [("panel", config["certificate"]), ("subscription", config.get("subscription_certificate", config["certificate"]))]:
-            item = {"purpose": label, "path": path, "valid_for_7_days": False}
-            if Path(path).exists() and shutil.which("openssl"):
-                code, expires = command(["openssl", "x509", "-in", path, "-noout", "-enddate"])
-                item["expiry"] = expires.strip() if not code else "读取失败"
-                code, _ = command(["openssl", "x509", "-in", path, "-noout", "-checkend", "604800"])
-                item["valid_for_7_days"] = code == 0
-            if not item["valid_for_7_days"]:
-                report["warnings"].append(label + "证书缺失、无效或7天内到期")
-            report["certificates"].append(item)
+        certificate = config.get("certificate")
+        if certificate:
+            for label, path in [("panel", certificate), ("subscription", config.get("subscription_certificate", certificate))]:
+                item = {"purpose": label, "path": path, "valid_for_7_days": False}
+                if Path(path).exists() and shutil.which("openssl"):
+                    code, expires = command(["openssl", "x509", "-in", path, "-noout", "-enddate"])
+                    item["expiry"] = expires.strip() if not code else "读取失败"
+                    code, _ = command(["openssl", "x509", "-in", path, "-noout", "-checkend", "604800"])
+                    item["valid_for_7_days"] = code == 0
+                if not item["valid_for_7_days"]:
+                    report["warnings"].append(label + "证书缺失、无效或7天内到期")
+                report["certificates"].append(item)
     if shutil.which("ss"):
         code, data = command(["ss", "-H", "-lnt"])
         if not code:
