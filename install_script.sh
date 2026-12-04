@@ -39,7 +39,7 @@ read_menu_choice() {
       printf -v "$target" '%s' "$((10#$choice))"
       return 0
     fi
-    echo "Invalid selection; enter a number between $minimum and $maximum." >&2
+    echo "选项无效，请输入 ${minimum} 到 ${maximum} 之间的数字。" >&2
   done
   return 1
 }
@@ -116,7 +116,7 @@ ask() {
 # ask_required <variable> <prompt> [error message]
 # Passwords only prompt when nothing was supplied by install.env or auto mode.
 ask_required() {
-  local varname="$1" prompt="$2" message="${3:-Password can not be empty}" value=""
+  local varname="$1" prompt="$2" message="${3:-密码不能为空}" value=""
   if [[ -n "${!varname-}" ]]; then
     return 0
   fi
@@ -132,7 +132,7 @@ ask_required() {
 }
 
 security_tool() {
-  [[ -f "$XWARP_INSTALL_DIR/tools/$1" ]] || { echo "Clone the complete private installer repository first." >&2; return 1; }
+  [[ -f "$XWARP_INSTALL_DIR/tools/$1" ]] || { echo "请先克隆完整的私有安装仓库。" >&2; return 1; }
   local tool="$1"; shift
   case "$tool" in
     panel_port.py)
@@ -148,7 +148,7 @@ security_tool() {
     snapshot.py|upgrade.py)
       # A client can reach SSH through the very core that this task stops.
       # systemd owns the worker so a disconnected terminal cannot kill recovery.
-      command -v systemd-run >/dev/null && command -v flock >/dev/null || { echo "Persistent maintenance requires systemd-run and flock; no services were stopped." >&2; return 1; }
+      command -v systemd-run >/dev/null && command -v flock >/dev/null || { echo "持久维护需要 systemd-run 和 flock；未停止任何服务。" >&2; return 1; }
       stage_security_runtime || return 1
       local task_unit="xwarp-maintenance-$(date -u +%Y%m%dT%H%M%S)-$$-$RANDOM"
       local task_log_dir="${XWARP_MAINTENANCE_LOG_DIR:-/root/xwarp-maintenance}"
@@ -157,7 +157,7 @@ security_tool() {
       (umask 077; : > "$task_log") || return 1
       local -a task_env=()
       [[ -z "${DOCKER_CONFIG:-}" ]] || task_env+=("--setenv=DOCKER_CONFIG=$DOCKER_CONFIG")
-      echo "Maintenance task: $task_unit. It continues if SSH disconnects; log: $task_log" >&2
+      echo "维护任务：${task_unit}。SSH 断开后任务会继续；日志：${task_log}" >&2
       systemd-run --quiet --wait --collect --service-type=exec --unit="$task_unit" "${task_env[@]}" \
         "--property=StandardOutput=append:$task_log" "--property=StandardError=append:$task_log" \
         flock --nonblock /run/xwarp-maintenance.lock python3 "/opt/xwarp-install/tools/$tool" "$@" </dev/null || task_result=$?
@@ -170,10 +170,10 @@ security_tool() {
 pull_immutable_image() {
   docker pull "$1" || return 1
   XWARP_PINNED_IMAGE="$(docker image inspect "$1" --format '{{index .RepoDigests 0}}')" || return 1
-  [[ "$XWARP_PINNED_IMAGE" =~ ^[a-z0-9./_:-]+@sha256:[a-f0-9]{64}$ ]] || { echo "Image has no registry digest; refusing a mutable container reference." >&2; return 1; }
+  [[ "$XWARP_PINNED_IMAGE" =~ ^[a-z0-9./_:-]+@sha256:[a-f0-9]{64}$ ]] || { echo "镜像没有仓库摘要，已拒绝使用可变的容器引用。" >&2; return 1; }
 }
 stage_security_runtime() {
-  [[ -d "$XWARP_INSTALL_DIR/tools" && -d "$XWARP_INSTALL_DIR/systemd" ]] || { echo "Use a complete private repository checkout." >&2; return 1; }
+  [[ -d "$XWARP_INSTALL_DIR/tools" && -d "$XWARP_INSTALL_DIR/systemd" ]] || { echo "请使用完整的私有仓库检出。" >&2; return 1; }
   if [[ "$XWARP_INSTALL_DIR" != /opt/xwarp-install ]]; then
     install -d -m 755 /opt/xwarp-install/tools /opt/xwarp-install/systemd
     cp "$XWARP_INSTALL_DIR"/tools/*.py /opt/xwarp-install/tools/
@@ -199,33 +199,33 @@ show_panel_access() {
   elif [[ -f "${UI_NGINX_CONFIG:-/nonexistent}" ]] && grep -Eq '^\s*server_name\s+[^; ]+;' "${UI_NGINX_CONFIG}" && ! grep -Eq '^\s*server_name\s+localhost;' "${UI_NGINX_CONFIG}"; then
     security_tool panel_access.py --legacy-config "${UI_NGINX_CONFIG}" "$@"
   elif [[ -n "${https_flag:-}" && -n "${domain_or_ip:-}" && -n "${trojan_panel_ui_port:-}" ]]; then
-    echo_content yellow "Web management panel address: ${https_flag}://${domain_or_ip}:${trojan_panel_ui_port}"
+    echo_content yellow "Web 管理面板地址：${https_flag}://${domain_or_ip}:${trojan_panel_ui_port}"
     security_tool panel_access.py --credentials-only "$@"
   fi
 }
 reviewed_upgrade() {
-  local kind="$1" digest
+  local kind="$1" digest kind_label="$1"
   case "$kind" in
-    backend) digest="${XWARP_BACKEND_IMAGE:-}" ;;
-    ui) digest="${XWARP_UI_IMAGE:-}" ;;
-    core) digest="${XWARP_CORE_IMAGE:-}" ;;
+    backend) digest="${XWARP_BACKEND_IMAGE:-}"; kind_label="后端" ;;
+    ui) digest="${XWARP_UI_IMAGE:-}"; kind_label="前端" ;;
+    core) digest="${XWARP_CORE_IMAGE:-}"; kind_label="核心" ;;
   esac
   if [[ -z "$digest" ]]; then
-    read -r -p "Reviewed $kind image repository@sha256 digest: " digest || return 1
+    read -r -p "已审核的 ${kind_label} 镜像 repository@sha256 摘要：" digest || return 1
   fi
   security_tool upgrade.py "--${kind}-image" "$digest" --apply || return 1
   [[ "$kind" != ui ]] || show_panel_access --existing
 }
 secure_gateway() {
   local panel_domain panel_port subscription_port certificate private_key entry_mode knock_enabled
-  read -r -p "Panel/subscription domain: " panel_domain
-  read -r -p "Certificate absolute path: " certificate
-  read -r -p "Private key absolute path: " private_key
-  read -r -p "Panel HTTPS port (blank: mode 1 auto-random 49152-65535; otherwise keep installed port): " panel_port
-  read -r -p "Subscription HTTPS port (default 443): " subscription_port
-  read -r -p "Panel entry: 1=simple domain:port, 2=random path + key (blank: keep existing, new install uses 1): " entry_mode || return 1
-  [[ -z "$entry_mode" || "$entry_mode" == 1 || "$entry_mode" == 2 ]] || { echo "Invalid entry mode." >&2; return 1; }
-  read_menu_choice knock_enabled "Generate optional IP gate endpoint? 0=no 1=yes: " 0 1 || return 1
+  read -r -p "面板/订阅域名：" panel_domain
+  read -r -p "证书绝对路径：" certificate
+  read -r -p "私钥绝对路径：" private_key
+  read -r -p "面板 HTTPS 端口（留空：模式 1 自动随机 49152-65535；否则保留已安装端口）：" panel_port
+  read -r -p "订阅 HTTPS 端口（默认 443）：" subscription_port
+  read -r -p "面板入口：1=简洁域名:端口，2=随机路径 + 密钥（留空：保留现有设置，新安装使用 1）：" entry_mode || return 1
+  [[ -z "$entry_mode" || "$entry_mode" == 1 || "$entry_mode" == 2 ]] || { echo "入口模式无效。" >&2; return 1; }
+  read_menu_choice knock_enabled "是否生成可选的 IP 门禁端点？0=否 1=是：" 0 1 || return 1
   local -a args=(--panel-domain "$panel_domain" --certificate "$certificate" --private-key "$private_key" --subscription-port "${subscription_port:-443}")
   if [[ -z "$panel_port" && "$entry_mode" == 1 ]]; then
     args+=(--random-port)
@@ -242,27 +242,27 @@ secure_gateway() {
     args+=(--entry-key)
   fi
   [[ "$knock_enabled" == 1 ]] && args+=(--knock)
-  docker inspect trojan-panel-ui --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -qx '/etc/nginx/conf.d' || { echo "Upgrade the UI container to a directory mount before configuring the gateway." >&2; return 1; }
+  docker inspect trojan-panel-ui --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -qx '/etc/nginx/conf.d' || { echo "配置网关前，请先将 UI 容器升级为目录挂载。" >&2; return 1; }
   local gateway_snapshot
   gateway_snapshot="$(security_tool snapshot.py backup --quiesce)" || return 1
   security_tool gateway.py "${args[@]}" || { security_tool snapshot.py restore "$gateway_snapshot" --confirm "$(basename "$gateway_snapshot")"; return 1; }
   if ! docker exec trojan-panel-ui nginx -t; then
-    echo "Generated configuration failed validation; restoring the pre-change snapshot." >&2
+    echo "生成的配置未通过校验，正在恢复变更前的快照。" >&2
     security_tool snapshot.py restore "$gateway_snapshot" --confirm "$(basename "$gateway_snapshot")"
     return 1
   fi
   docker exec trojan-panel-ui nginx -s reload || return 1
   # Proxy first. subscription_base is written only if 443 then answers the allowlist.
-  security_tool public_surface.py --apply --domain "$panel_domain" || echo "Public 443 site was not finished. The panel port was not changed, and subscription_base was not written." >&2
+  security_tool public_surface.py --apply --domain "$panel_domain" || echo "公开 443 站点未完成。面板端口未更改，也未写入 subscription_base。" >&2
   show_panel_access
 }
 install_security_units() {
   [[ -d "$XWARP_INSTALL_DIR/systemd" ]] || return 1
-  [[ "$XWARP_INSTALL_DIR" == /opt/xwarp-install ]] || { echo "Place the complete checkout in /opt/xwarp-install first." >&2; return 1; }
+  [[ "$XWARP_INSTALL_DIR" == /opt/xwarp-install ]] || { echo "请先将完整检出放到 /opt/xwarp-install。" >&2; return 1; }
   case "$1" in
     timers) cp "$XWARP_INSTALL_DIR"/systemd/xwarp-health.* "$XWARP_INSTALL_DIR"/systemd/xwarp-certificates.* /etc/systemd/system/
             systemctl daemon-reload; systemctl enable --now xwarp-health.timer xwarp-certificates.timer ;;
-    knock) [[ -f /etc/systemd/system/xwarp-core-firewall.service ]] || { echo "Configure persistent management policy with menu 29 first." >&2; return 1; }
+    knock) [[ -f /etc/systemd/system/xwarp-core-firewall.service ]] || { echo "请先使用菜单 29 配置持久管理策略。" >&2; return 1; }
            systemctl enable xwarp-core-firewall.service
            cp "$XWARP_INSTALL_DIR/systemd/xwarp-knock.service" /etc/systemd/system/
            systemctl daemon-reload; systemctl enable --now xwarp-knock.service ;;
@@ -509,7 +509,7 @@ check_sys() {
   fi
 
   if [[ -z "${package_manager}" ]]; then
-    echo_content red "The system is not currently supported"
+    echo_content red "暂不支持该系统"
     exit 0
   fi
 
@@ -522,7 +522,7 @@ check_sys() {
   fi
 
   if [[ -z "${release}" ]]; then
-    echo_content red "The operating system only supports CentOS 7+/Ubuntu 18+/Debian 10+"
+    echo_content red "操作系统仅支持 CentOS 7+/Ubuntu 18+/Debian 10+"
     exit 0
   fi
 
@@ -531,7 +531,7 @@ check_sys() {
   fi
 
   if [[ -z "${get_arch}" ]]; then
-    echo_content red "The processor architecture only supports amd64/arm64/arm/s390x"
+    echo_content red "处理器架构仅支持 amd64/arm64/arm/s390x"
     exit 0
   fi
 
@@ -558,7 +558,7 @@ depend_install() {
 # Install Docker
 install_docker() {
   if [[ ! $(docker -v 2>/dev/null) ]]; then
-    echo_content green "---> Install Docker"
+    echo_content green "---> 安装 Docker"
 
     # Preserve the host firewall; installation must not globally disable its policy.
 
@@ -596,37 +596,37 @@ EOF
       systemctl restart docker
 
     if [[ $(docker -v 2>/dev/null) ]]; then
-      echo_content skyBlue "---> Docker installation completed"
+      echo_content skyBlue "---> Docker 安装完成"
     else
-      echo_content red "---> Docker installation failed"
+      echo_content red "---> Docker 安装失败"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed Docker"
+    echo_content skyBlue "---> 你已经安装了 Docker"
   fi
 }
 
 # Custom Settings Certificate
 install_custom_cert() {
   if [[ -z "$(cat "${DOMAIN_FILE}")" ]]; then
-    while read -r -p "Please enter the file path of the .crt certificate (required): " crt_path; do
+    while read -r -p "请输入证书 .crt 文件路径（必填）：" crt_path; do
       if [[ -z "${crt_path}" ]]; then
-        echo_content red "Path cannot be empty"
+        echo_content red "路径不能为空"
       else
         if [[ ! -f "${crt_path}" ]]; then
-          echo_content red "The file path for the .crt certificate does not exist"
+          echo_content red "证书 .crt 文件路径不存在"
         else
           cp "${crt_path}" "${CERT_PATH}$1.crt"
           break
         fi
       fi
     done
-    while read -r -p "Please enter the file path of the .key certificate (required): " key_path; do
+    while read -r -p "请输入证书 .key 文件路径（必填）：" key_path; do
       if [[ -z "${key_path}" ]]; then
-        echo_content red "Path cannot be empty"
+        echo_content red "路径不能为空"
       else
         if [[ ! -f "${key_path}" ]]; then
-          echo_content red "The file path for the .key certificate does not exist"
+          echo_content red "证书 .key 文件路径不存在"
         else
           cp "${key_path}" "${CERT_PATH}$1.key"
           break
@@ -637,8 +637,8 @@ install_custom_cert() {
 $1
 EOF
     echo_content red "\n=============================================================="
-    echo_content skyBlue "---> Custom settings certificate installation completed"
-    echo_content yellow "Certificate Directory: ${CERT_PATH}"
+    echo_content skyBlue "---> 自定义证书设置完成"
+    echo_content yellow "证书目录：${CERT_PATH}"
     echo_content red "\n=============================================================="
   fi
 }
@@ -779,7 +779,7 @@ EOF
 }
 
 install_public_caddy_site() {
-  [[ -f "$XWARP_INSTALL_DIR/tools/public_surface.py" ]] || { echo "Caddy public site tool is missing." >&2; return 1; }
+  [[ -f "$XWARP_INSTALL_DIR/tools/public_surface.py" ]] || { echo "缺少 Caddy 公开站点工具。" >&2; return 1; }
   python3 "$XWARP_INSTALL_DIR/tools/public_surface.py" \
     --patch-caddy "$CADDY_CONFIG" \
     --domain "$domain" \
@@ -919,25 +919,25 @@ EOF
 # Install Caddy2
 install_caddy2() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-caddy$") ]]; then
-    echo_content green "---> Install Caddy2+https"
+    echo_content green "---> 安装 Caddy2+https"
 
     wget --no-check-certificate -O ${WEB_PATH}html.tar.gz -N ${STATIC_HTML} &&
       tar -zxvf ${WEB_PATH}html.tar.gz -k -C ${WEB_PATH}
 
-    ask caddy_port "Please enter the port of Caddy2 (default: 80): " 80
-    ask caddy_remote_port "Please enter the forwarding port of Caddy2 (default: 8863): " 8863
+    ask caddy_port "请输入 Caddy2 的端口（默认：80）：" 80
+    ask caddy_remote_port "请输入 Caddy2 的转发端口（默认：8863）：" 8863
 
-    echo_content yellow "Tip: Please confirm that the domain name has been resolved to this machine, otherwise the installation may fail"
-    ask_required domain "Please enter your domain name (required): " "Domain name cannot be empty"
+    echo_content yellow "提示：请确认域名已经解析到本机，否则可能安装失败"
+    ask_required domain "请输入你的域名（必填）：" "域名不能为空"
 
-    ask your_email "Please enter your email (optional): " ""
+    ask your_email "请输入你的邮箱（可选）：" ""
 
-    ask ssl_option "Please choose the way to set up the certificate? (1/automatically apply for and renew the certificate 2/manually set the certificate path default: 1): " 1
+    ask ssl_option "请选择设置证书的方式（1/自动申请并续签证书 2/手动设置证书路径 默认：1）：" 1
     if [[ "${ssl_option}" == "2" ]]; then
       install_custom_cert "${domain}"
       caddy2_https_config "${domain}"
     else
-      ask ssl_module_type "Please choose the way to apply for the certificate (1/acme 2/zerossl default: 1): " 1
+      ask ssl_module_type "请选择申请证书的方式（1/acme 2/zerossl 默认：1）：" 1
       if [[ "${ssl_module_type}" == "2" ]]; then
         ssl_module="zerossl"
         CADDY_CERT_DIR="${CERT_PATH}certificates/acme.zerossl.com-v2-dv90/"
@@ -950,7 +950,7 @@ install_caddy2() {
 
     # Caddy2 temporary listening port for automatic certificate application
     if lsof -nP -iTCP:"${caddy_port},${caddy_remote_port}" -sTCP:LISTEN -t >/dev/null; then
-      echo_content red "Caddy ports are already occupied. No process was stopped; choose free ports."
+      echo_content red "Caddy 端口已被占用。未停止任何进程；请选择空闲端口。"
       return 1
     fi
 
@@ -969,15 +969,15 @@ EOF
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-caddy$" -f "status=running") ]]; then
       echo_content red "\n=============================================================="
-      echo_content skyBlue "---> Caddy2+https installation completed"
-      echo_content yellow "Certificate Directory: ${CERT_PATH}"
+      echo_content skyBlue "---> Caddy2+https 安装完成"
+      echo_content yellow "证书目录：${CERT_PATH}"
       echo_content red "\n=============================================================="
     else
-      echo_content red "---> Caddy2+https installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> Caddy2+https 安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed Caddy2+https"
+    echo_content skyBlue "---> 你已经安装了 Caddy2+https"
   fi
 }
 
@@ -1055,17 +1055,17 @@ EOF
 # Install Nginx
 install_nginx() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-nginx$") ]]; then
-    echo_content green "---> Install Nginx"
+    echo_content green "---> 安装 Nginx"
 
     wget --no-check-certificate -O ${WEB_PATH}html.tar.gz -N ${STATIC_HTML} &&
       tar -zxvf ${WEB_PATH}html.tar.gz -k -C ${WEB_PATH}
 
-    read -r -p "Please enter the port of Nginx (default: 80): " nginx_port
+    read -r -p "请输入 Nginx 的端口（默认：80）：" nginx_port
     [[ -z "${nginx_port}" ]] && nginx_port=80
-    read -r -p "Please enter the forwarding port of Nginx (default: 8863): " nginx_remote_port
+    read -r -p "请输入 Nginx 的转发端口（默认：8863）：" nginx_remote_port
     [[ -z "${nginx_remote_port}" ]] && nginx_remote_port=8863
 
-    while read -r -p "Please choose whether to enable https in Nginx? (0/off 1/on default: 1): " nginx_https; do
+    while read -r -p "请选择 Nginx 是否开启 HTTPS？（0/关闭 1/开启 默认：1）：" nginx_https; do
       if [[ -z ${nginx_https} || ${nginx_https} == 1 ]]; then
         install_custom_cert "custom_cert"
         nginx_https_config "custom_cert"
@@ -1074,7 +1074,7 @@ install_nginx() {
         nginx_http_config
         break
       else
-        echo_content red "Cannot enter other characters except 1 and 2"
+        echo_content red "不可以输入除 0 和 1 之外的其他字符"
       fi
     done
 
@@ -1087,26 +1087,26 @@ install_nginx() {
         nginx:1.20-alpine
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-nginx$" -f "status=running") ]]; then
-      echo_content skyBlue "---> Nginx installation completed"
+      echo_content skyBlue "---> Nginx 安装完成"
     else
-      echo_content red "---> Nginx installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> Nginx 安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed Nginx"
+    echo_content skyBlue "---> 你已经安装了 Nginx"
   fi
 }
 
 # Install a web server
 install_reverse_proxy() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-caddy$|^trojan-panel-nginx$") ]]; then
-    echo_content green "---> Install a web server"
+    echo_content green "---> 安装 Web 服务器"
 
     while :; do
-      echo_content yellow "1. Install Caddy2+https (recommend)"
-      echo_content yellow "2. Install Nginx"
-      echo_content yellow "3. Not install"
-      ask whether_install_reverse_proxy "Please select (default: 1): " 1
+      echo_content yellow "1. 安装 Caddy2+https（推荐）"
+      echo_content yellow "2. 安装 Nginx"
+      echo_content yellow "3. 不安装"
+      ask whether_install_reverse_proxy "请选择（默认：1）：" 1
 
       case ${whether_install_reverse_proxy} in
       1)
@@ -1121,25 +1121,25 @@ install_reverse_proxy() {
         break
         ;;
       *)
-        echo_content red "No such option"
+        echo_content red "没有这个选项"
         continue
         ;;
       esac
     done
 
-    echo_content skyBlue "---> Web server installation completed"
+    echo_content skyBlue "---> Web 服务器安装完成"
   fi
 }
 
 # Set certificate
 install_cert() {
   if [[ -z "$(cat "${DOMAIN_FILE}")" ]]; then
-    echo_content green "---> Set certificate"
+    echo_content green "---> 设置证书"
 
     while :; do
-      echo_content yellow "1. Custom certificate"
-      echo_content yellow "2. Not set"
-      ask whether_install_cert "Please select (default: 1): " 1
+      echo_content yellow "1. 自定义证书"
+      echo_content yellow "2. 不设置"
+      ask whether_install_cert "请选择（默认：1）：" 1
 
       case ${whether_install_cert} in
       1)
@@ -1150,24 +1150,24 @@ install_cert() {
         break
         ;;
       *)
-        echo_content red "No such option"
+        echo_content red "没有这个选项"
         continue
         ;;
       esac
     done
 
-    echo_content green "---> Certificate setup completed"
+    echo_content green "---> 证书设置完成"
   fi
 }
 
 # Install MariaDB
 install_mariadb() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-mariadb$") ]]; then
-    echo_content green "---> Install MariaDB"
+    echo_content green "---> 安装 MariaDB"
 
-    ask mariadb_port "Please enter the port of MariaDB (default: 9507): " 9507
-    ask mariadb_user "Please enter the username of MariaDB (default: root): " "root"
-    ask_required mariadb_pas "Please enter the password of MariaDB (required): "
+    ask mariadb_port "请输入 MariaDB 的端口（默认：9507）：" 9507
+    ask mariadb_user "请输入 MariaDB 的用户名（默认：root）：" "root"
+    ask_required mariadb_pas "请输入 MariaDB 的密码（必填）："
 
     # MariaDB 10.7.3 reserves 128M each for the InnoDB pool, MyISAM key buffer,
     # and Aria page cache. These caches fit the small InnoDB panel database on
@@ -1213,27 +1213,27 @@ install_mariadb() {
     fi
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-mariadb$" -f "status=running") ]]; then
-      echo_content skyBlue "---> MariaDB installation completed"
-      echo_content yellow "---> The MariaDB password of root (please keep it safe): ${mariadb_pas}"
+      echo_content skyBlue "---> MariaDB 安装完成"
+      echo_content yellow "---> root 的 MariaDB 密码（请妥善保存）：${mariadb_pas}"
       if [[ "${mariadb_user}" != "root" ]]; then
-        echo_content yellow "---> The MariaDB password of ${mariadb_user} (please keep it safe): ${mariadb_pas}"
+        echo_content yellow "---> ${mariadb_user} 的 MariaDB 密码（请妥善保存）：${mariadb_pas}"
       fi
     else
-      echo_content red "---> MariaDB installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> MariaDB 安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed MariaDB"
+    echo_content skyBlue "---> 你已经安装了 MariaDB"
   fi
 }
 
 # Install Redis
 install_redis() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-redis$") ]]; then
-    echo_content green "---> Install Redis"
+    echo_content green "---> 安装 Redis"
 
-    ask redis_port "Please enter the port of Redis (default: 6378): " 6378
-    ask_required redis_pass "Please enter the Redis password (required): "
+    ask redis_port "请输入 Redis 的端口（默认：6378）：" 6378
+    ask_required redis_pass "请输入 Redis 的密码（必填）："
 
     docker pull redis:6.2.7 &&
       docker run -d --name trojan-panel-redis --restart always \
@@ -1242,14 +1242,14 @@ install_redis() {
         redis-server --bind "${redis_bind}" --protected-mode yes --requirepass "${redis_pass}" --port "${redis_port}"
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-redis$" -f "status=running") ]]; then
-      echo_content skyBlue "---> Redis installation completed"
-      echo_content yellow "---> Redis password (please keep it safe): ${redis_pass}"
+      echo_content skyBlue "---> Redis 安装完成"
+      echo_content yellow "---> Redis 密码（请妥善保存）：${redis_pass}"
     else
-      echo_content red "---> Redis installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> Redis 安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed Redis"
+    echo_content skyBlue "---> 你已经安装了 Redis"
   fi
 }
 
@@ -1332,23 +1332,23 @@ EOF
 install_trojan_panel_ui() {
   local ui_panel_host=""
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-ui$") ]]; then
-    echo_content green "---> Install XWarp Frontend"
+    echo_content green "---> 安装 XWarp 前端"
 
-    ask trojan_panel_ip "Please enter the IP address of the XWarp Backend (default: local host): " "127.0.0.1"
-    ask trojan_panel_server_port "Please enter the service port of the XWarp Backend (default: 8081): " 8081
+    ask trojan_panel_ip "请输入 XWarp 后端的 IP 地址（默认：本机）：" "127.0.0.1"
+    ask trojan_panel_server_port "请输入 XWarp 后端的服务端口（默认：8081）：" 8081
 
     local requested_panel_port=""
-    ask requested_panel_port "Panel port (blank: random available high port 49152-65535): " ""
+    ask requested_panel_port "面板端口（留空：自动选择 49152-65535 的空闲高位端口）：" ""
     local -a panel_port_args=()
     [[ -z "$requested_panel_port" ]] || panel_port_args+=(--port "$requested_panel_port")
     trojan_panel_ui_port=$(security_tool ports.py "${panel_port_args[@]}") || return 1
-    echo_content yellow "Panel TCP port: ${trojan_panel_ui_port}. Allow this port in your cloud firewall if enabled."
+    echo_content yellow "面板 TCP 端口：${trojan_panel_ui_port}。若已启用云防火墙，请放行该端口。"
 
-    ask ui_https "Please choose whether to enable https on the XWarp Frontend? (0/off 1/on default: 1): " 1
+    ask ui_https "请选择 XWarp 前端是否开启 HTTPS？（0/关闭 1/开启 默认：1）：" 1
     case "${ui_https}" in
     0)
-      read -r -p "Public domain or IPv4 address for the panel login URL: " domain || return 1
-      [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "Invalid public hostname." >&2; return 1; }
+      read -r -p "用于面板登录地址的公网域名或 IPv4 地址：" domain || return 1
+      [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "公网主机名无效。" >&2; return 1; }
       ui_http_config
       ;;
     *)
@@ -1356,8 +1356,8 @@ install_trojan_panel_ui() {
       install_custom_cert "custom_cert"
       domain=$(cat "${DOMAIN_FILE}")
       if [[ "$domain" == custom_cert ]]; then
-        ask_required ui_panel_host "Public domain matching the uploaded certificate: " "Invalid public hostname."
-        [[ "$ui_panel_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "Invalid public hostname." >&2; return 1; }
+        ask_required ui_panel_host "与已上传证书匹配的公网域名：" "公网主机名无效。"
+        [[ "$ui_panel_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "公网主机名无效。" >&2; return 1; }
       fi
       ui_https_config
       ;;
@@ -1373,21 +1373,21 @@ install_trojan_panel_ui() {
         "$XWARP_PINNED_IMAGE"
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-ui$" -f "status=running") ]]; then
-      echo_content skyBlue "---> XWarp Frontend installation completed"
+      echo_content skyBlue "---> XWarp 前端安装完成"
 
       https_flag=$([[ -z ${ui_https} || ${ui_https} == 1 ]] && echo "https" || echo "http")
       domain_or_ip=$([[ -z ${domain} || "${domain}" == "custom_cert" ]] && echo "ip" || echo "${domain}")
 
       echo_content red "\n=============================================================="
-      echo_content skyBlue "XWarp Frontend installed successfully"
+      echo_content skyBlue "XWarp 前端安装成功"
       show_panel_access
       echo_content red "\n=============================================================="
     else
-      echo_content red "---> XWarp Frontend installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> XWarp 前端安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed the XWarp Frontend"
+    echo_content skyBlue "---> 你已经安装了 XWarp 前端"
     show_panel_access
   fi
 }
@@ -1395,20 +1395,20 @@ install_trojan_panel_ui() {
 # Install XWarp Backend
 install_trojan_panel() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel$") ]]; then
-    echo_content green "---> Install XWarp Backend"
+    echo_content green "---> 安装 XWarp 后端"
 
-    ask trojan_panel_port "Please enter the service port of the XWarp Backend (default: 8081): " 8081
+    ask trojan_panel_port "请输入 XWarp 后端的服务端口（默认：8081）：" 8081
 
-    ask mariadb_ip "Please enter the IP address of MariaDB (default: local host): " "127.0.0.1"
-    ask mariadb_port "Please enter the port of MariaDB (default: 9507): " 9507
-    ask mariadb_user "Please enter the username of MariaDB (default: root): " "root"
-    ask_required mariadb_pas "Please enter the password of MariaDB (required): "
+    ask mariadb_ip "请输入 MariaDB 的 IP 地址（默认：本机）：" "127.0.0.1"
+    ask mariadb_port "请输入 MariaDB 的端口（默认：9507）：" 9507
+    ask mariadb_user "请输入 MariaDB 的用户名（默认：root）：" "root"
+    ask_required mariadb_pas "请输入 MariaDB 的密码（必填）："
 
     docker exec trojan-panel-mariadb mysql --default-character-set=utf8 -h"${mariadb_ip}" -P"${mariadb_port}" -u"${mariadb_user}" -p"${mariadb_pas}" -e "create database if not exists trojan_panel_db;" &>/dev/null
 
-    ask redis_host "Please enter the IP address of Redis (default: local host): " "127.0.0.1"
-    ask redis_port "Please enter the port of Redis (default: 6378): " 6378
-    ask_required redis_pass "Please enter the Redis password (required): "
+    ask redis_host "请输入 Redis 的 IP 地址（默认：本机）：" "127.0.0.1"
+    ask redis_port "请输入 Redis 的端口（默认：6378）：" 6378
+    ask_required redis_pass "请输入 Redis 的密码（必填）："
 
     docker exec trojan-panel-redis redis-cli -h "${redis_host}" -p "${redis_port}" -a "${redis_pass}" -e "flushall" &>/dev/null
 
@@ -1436,42 +1436,42 @@ install_trojan_panel() {
         "$XWARP_PINNED_IMAGE"
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel$" -f "status=running") ]]; then
-      echo_content skyBlue "---> XWarp Backend installation completed"
+      echo_content skyBlue "---> XWarp 后端安装完成"
 
       echo_content red "\n=============================================================="
-      echo_content skyBlue "XWarp Backend installed successfully"
-      echo_content yellow "MariaDB ${mariadb_user} password (please keep it safe): ${mariadb_pas}"
-      echo_content yellow "Redis password (please keep it safe): ${redis_pass}"
+      echo_content skyBlue "XWarp 后端安装成功"
+      echo_content yellow "MariaDB ${mariadb_user} 的密码（请妥善保存）：${mariadb_pas}"
+      echo_content yellow "Redis 密码（请妥善保存）：${redis_pass}"
       security_tool panel_access.py --credentials-only --wait-backend-port "$trojan_panel_port" || return 1
-      echo_content yellow "Please log in to the management panel to change the password in time"
+      echo_content yellow "请及时登录管理面板修改密码"
       echo_content red "\n=============================================================="
     else
-      echo_content red "---> XWarp Backend installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> XWarp 后端安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed the XWarp Backend"
+    echo_content skyBlue "---> 你已经安装了 XWarp 后端"
   fi
 }
 
 # Install XWarp Core
 install_trojan_panel_core() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-core$") ]]; then
-    echo_content green "---> Install XWarp Core"
+    echo_content green "---> 安装 XWarp 核心"
 
-    ask trojan_panel_core_port "Please enter the service port of the XWarp Core (default: 8082): " 8082
+    ask trojan_panel_core_port "请输入 XWarp 核心的服务端口（默认：8082）：" 8082
 
-    ask mariadb_ip "Please enter the IP address of MariaDB (default: local host): " "127.0.0.1"
-    ask mariadb_port "Please enter the port of MariaDB (default: 9507): " 9507
-    ask mariadb_user "Please enter the username of MariaDB (default: root): " "root"
-    ask_required mariadb_pas "Please enter the password of MariaDB (required): "
-    ask database "Please enter the database name (default: trojan_panel_db): " "trojan_panel_db"
-    ask account_table "Please enter the user table name of the database (default: account): " "account"
+    ask mariadb_ip "请输入 MariaDB 的 IP 地址（默认：本机）：" "127.0.0.1"
+    ask mariadb_port "请输入 MariaDB 的端口（默认：9507）：" 9507
+    ask mariadb_user "请输入 MariaDB 的用户名（默认：root）：" "root"
+    ask_required mariadb_pas "请输入 MariaDB 的密码（必填）："
+    ask database "请输入数据库名称（默认：trojan_panel_db）：" "trojan_panel_db"
+    ask account_table "请输入数据库的用户表名称（默认：account）：" "account"
 
-    ask redis_host "Please enter the IP address of Redis (default: local host): " "127.0.0.1"
-    ask redis_port "Please enter the port of Redis (default: 6378): " 6378
-    ask_required redis_pass "Please enter the Redis password (required): "
-    ask grpc_port "Please enter the API port (default: 8100): " 8100
+    ask redis_host "请输入 Redis 的 IP 地址（默认：本机）：" "127.0.0.1"
+    ask redis_port "请输入 Redis 的端口（默认：6378）：" 6378
+    ask_required redis_pass "请输入 Redis 的密码（必填）："
+    ask grpc_port "请输入 API 端口（默认：8100）：" 8100
 
     domain=$(cat "${DOMAIN_FILE}")
 
@@ -1506,19 +1506,19 @@ install_trojan_panel_core() {
         -e "server_port=${trojan_panel_core_port}" \
         "$XWARP_PINNED_IMAGE"
     if [[ -n $(docker ps -q -f "name=^trojan-panel-core$" -f "status=running") ]]; then
-      echo_content skyBlue "---> XWarp Core installation completed"
+      echo_content skyBlue "---> XWarp 核心安装完成"
     else
-      echo_content red "---> XWarp Core installation fails or runs abnormally, please try to repair or uninstall and reinstall"
+      echo_content red "---> XWarp 核心安装失败或运行异常，请尝试修复或卸载后重装"
       exit 0
     fi
   else
-    echo_content skyBlue "---> You have installed the XWarp Core"
+    echo_content skyBlue "---> 你已经安装了 XWarp 核心"
   fi
 }
 
 # Update XWarp database structure
 update_trojan_panel_database() {
-  echo_content skyBlue "---> Update XWarp database structure"
+  echo_content skyBlue "---> 更新 XWarp 数据结构"
 
   version_214_215=("v2.1.4")
   if [[ "${version_214_215[*]}" =~ "${trojan_panel_current_version}" ]]; then
@@ -1534,14 +1534,14 @@ update_trojan_panel_database() {
   # 可重复执行：修复旧安装中模板设置仅允许 512 字符的问题
   docker exec trojan-panel-mariadb mysql --default-character-set=utf8 -h"${mariadb_ip}" -P"${mariadb_port}" -u"${mariadb_user}" -p"${mariadb_pas}" -Dtrojan_panel_db -e "${sql_243}" &>/dev/null
 
-  echo_content skyBlue "---> XWarp database structure update completed"
+  echo_content skyBlue "---> XWarp 数据结构更新完成"
 }
 
 # Update XWarp Core database structure
 update_trojan_panel_core_database() {
-  echo_content skyBlue "---> Update XWarp Core database structure"
+  echo_content skyBlue "---> 更新 XWarp 核心数据结构"
 
-  echo_content skyBlue "---> XWarp Core database structure update completed"
+  echo_content skyBlue "---> XWarp 核心数据结构更新完成"
 }
 
 # Update XWarp Frontend
@@ -1562,113 +1562,113 @@ update_trojan_panel_core() {
 # Uninstall Caddy2+https
 uninstall_caddy2() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-caddy$") ]]; then
-    echo_content green "---> Uninstall Caddy2+https"
+    echo_content green "---> 卸载 Caddy2+https"
 
     docker rm -f trojan-panel-caddy &&
       rm -rf ${CADDY_DATA}
 
-    echo_content skyBlue "---> Caddy2+https uninstallation completed"
+    echo_content skyBlue "---> Caddy2+https 卸载完成"
   else
-    echo_content red "---> Please install Caddy2+https first"
+    echo_content red "---> 请先安装 Caddy2+https"
   fi
 }
 
 # Uninstall Nginx
 uninstall_nginx() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-nginx") ]]; then
-    echo_content green "---> Uninstall Nginx"
+    echo_content green "---> 卸载 Nginx"
 
     docker rm -f trojan-panel-nginx &&
       rm -rf ${NGINX_DATA}
 
-    echo_content skyBlue "---> Nginx uninstallation completed"
+    echo_content skyBlue "---> Nginx 卸载完成"
   else
-    echo_content red "---> Please install Nginx first"
+    echo_content red "---> 请先安装 Nginx"
   fi
 }
 
 # Uninstall MariaDB
 uninstall_mariadb() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-mariadb$") ]]; then
-    echo_content green "---> Uninstall MariaDB"
+    echo_content green "---> 卸载 MariaDB"
 
     docker rm -f trojan-panel-mariadb &&
       rm -rf ${MARIA_DATA}
 
-    echo_content skyBlue "---> MariaDB uninstall completed"
+    echo_content skyBlue "---> MariaDB 卸载完成"
   else
-    echo_content red "---> Please install MariaDB first"
+    echo_content red "---> 请先安装 MariaDB"
   fi
 }
 
 # Uninstall Redis
 uninstall_redis() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-redis$") ]]; then
-    echo_content green "---> Uninstall Redis"
+    echo_content green "---> 卸载 Redis"
 
     docker rm -f trojan-panel-redis &&
       rm -rf ${REDIS_DATA}
 
-    echo_content skyBlue "---> Redis uninstall completed"
+    echo_content skyBlue "---> Redis 卸载完成"
   else
-    echo_content red "---> Please install Redis first"
+    echo_content red "---> 请先安装 Redis"
   fi
 }
 
 # Uninstall XWarp Frontend
 uninstall_trojan_panel_ui() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-ui$") ]]; then
-    echo_content green "---> Uninstall XWarp Frontend"
+    echo_content green "---> 卸载 XWarp 前端"
 
     docker rm -f trojan-panel-ui &&
       docker rmi -f ghcr.io/howellxuking/xwarp-ui:test &&
       rm -rf ${TROJAN_PANEL_UI_DATA}
 
-    echo_content skyBlue "---> XWarp Frontend uninstallation completed"
+    echo_content skyBlue "---> XWarp 前端卸载完成"
   else
-    echo_content red "---> Please install the XWarp Frontend first"
+    echo_content red "---> 请先安装 XWarp 前端"
   fi
 }
 
 # Uninstall XWarp Backend
 uninstall_trojan_panel() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel$") ]]; then
-    echo_content green "---> Uninstall XWarp Backend"
+    echo_content green "---> 卸载 XWarp 后端"
 
     docker rm -f trojan-panel &&
       docker rmi -f ghcr.io/howellxuking/xwarp:test &&
       rm -rf ${TROJAN_PANEL_DATA}
 
-    echo_content skyBlue "---> XWarp Backend uninstallation completed"
+    echo_content skyBlue "---> XWarp 后端卸载完成"
   else
-    echo_content red "---> Please install the XWarp Backend first"
+    echo_content red "---> 请先安装 XWarp 后端"
   fi
 }
 
 # Uninstall XWarp Core
 uninstall_trojan_panel_core() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-core$") ]]; then
-    echo_content green "---> Uninstall XWarp Core"
+    echo_content green "---> 卸载 XWarp 核心"
 
     docker rm -f trojan-panel-core &&
       docker rmi -f jonssonyan/trojan-panel-core &&
       rm -rf ${TROJAN_PANEL_CORE_DATA}
 
-    echo_content skyBlue "---> XWarp Core uninstallation completed"
+    echo_content skyBlue "---> XWarp 核心卸载完成"
   else
-    echo_content red "---> Please install the XWarp Core first"
+    echo_content red "---> 请先安装 XWarp 核心"
   fi
 }
 
 # Uninstall all XWarp related containers
 uninstall_all() {
-  echo_content green "---> Uninstall all XWarp related containers"
+  echo_content green "---> 卸载全部 XWarp 相关容器"
 
   docker rm -f $(docker ps -a -q -f "name=^trojan-panel")
   docker rmi -f $(docker images | grep "^ghcr.io/howellxuking/xwarp:test" | awk '{print $3}')
   rm -rf ${TP_DATA}
 
-  echo_content skyBlue "---> Uninstall all XWarp related containers completed"
+  echo_content skyBlue "---> 全部 XWarp 相关容器已卸载完成"
 }
 
 # Modify XWarp Frontend port
@@ -1699,24 +1699,24 @@ update_trojan_panel_ui_port() {
 # Refresh Redis cache
 redis_flush_all() {
   if [[ -z $(docker ps -a -q -f "name=^trojan-panel-redis$") ]]; then
-    echo_content red "---> Please install Redis first"
+    echo_content red "---> 请先安装 Redis"
     exit 0
   fi
 
   if [[ -z $(docker ps -q -f "name=^trojan-panel-redis$" -f "status=running") ]]; then
-    echo_content red "---> Redis is running abnormally"
+    echo_content red "---> Redis 运行异常"
     exit 0
   fi
 
-  echo_content green "---> Refresh Redis cache"
+  echo_content green "---> 刷新 Redis 缓存"
 
-  read -r -p "Please enter the IP address of Redis (default: local host): " redis_host
+  read -r -p "请输入 Redis 的 IP 地址（默认：本机）：" redis_host
   [[ -z "${redis_host}" ]] && redis_host="127.0.0.1"
-  read -r -p "Please enter the port of Redis (default: 6378): " redis_port
+  read -r -p "请输入 Redis 的端口（默认：6378）：" redis_port
   [[ -z "${redis_port}" ]] && redis_port=6378
-  while read -r -p "Please enter the Redis password (required): " redis_pass; do
+  while read -r -p "请输入 Redis 的密码（必填）：" redis_pass; do
     if [[ -z "${redis_pass}" ]]; then
-      echo_content red "Password can not be empty"
+      echo_content red "密码不能为空"
     else
       break
     fi
@@ -1724,7 +1724,7 @@ redis_flush_all() {
 
   docker exec trojan-panel-redis redis-cli -h "${redis_host}" -p "${redis_port}" -a "${redis_pass}" -e "flushall" &>/dev/null
 
-  echo_content skyBlue "---> Redis cache refresh completed"
+  echo_content skyBlue "---> Redis 缓存刷新完成"
 }
 
 # Replace certificate
@@ -1765,39 +1765,39 @@ change_cert() {
 # Recovery affects only administrator login/MFA, never node credentials.
 forget_pass() {
   docker exec trojan-panel ./trojan-panel -resetAdminPassword || return 1
-  echo_content yellow "Read the recovered-admin-*.txt file locally under /tpdata/trojan-panel/config; login with the existing administrator name. Remove the file after changing the password."
+  echo_content yellow "请在本机 /tpdata/trojan-panel/config 下查看 recovered-admin-*.txt；使用现有管理员用户名登录。修改密码后请删除该文件。"
 }
 
 # Fault detection
 failure_testing() {
-  echo_content green "---> Start troubleshooting"
+  echo_content green "---> 开始故障检测"
   if [[ ! $(docker -v 2>/dev/null) ]]; then
-    echo_content red "---> Docker is running abnormally"
+    echo_content red "---> Docker 运行异常"
   else
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel-caddy$") ]]; then
       if [[ -z $(docker ps -q -f "name=^trojan-panel-caddy$" -f "status=running") ]]; then
-        echo_content red "---> Caddy2 is running abnormally and the running log is as follows:"
+        echo_content red "---> Caddy2 运行异常，运行日志如下："
         docker logs trojan-panel-caddy
       fi
       domain=$(cat "${DOMAIN_FILE}")
       if [[ -n ${domain} && ! -f "${CERT_PATH}${domain}.crt" ]]; then
-        echo_content red "---> The certificate application is abnormal, please try 1. Change the sub-domain name to re-build 2. Restart the server to re-apply for the certificate 3. Re-build and select the custom certificate option"
+        echo_content red "---> 证书申请异常，请尝试：1. 更换子域名后重建 2. 重启服务器重新申请证书 3. 重建并选择自定义证书"
         if [[ -f ${CADDY_LOG}error.log ]]; then
-          echo_content red "Caddy2 error log is as follows:"
+          echo_content red "Caddy2 错误日志如下："
           tail -n 20 ${CADDY_LOG}error.log | grep error
         fi
       fi
     fi
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel-mariadb$") && -z $(docker ps -q -f "name=^trojan-panel-mariadb$" -f "status=running") ]]; then
-      echo_content red "---> The MariaDB is running abnormally and the running log is as follows:"
+      echo_content red "---> MariaDB 运行异常，运行日志如下："
       docker logs trojan-panel-mariadb
     fi
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel-redis$") && -z $(docker ps -q -f "name=^trojan-panel-redis$" -f "status=running") ]]; then
-      echo_content red "---> The Redis is running abnormally and the running log is as follows:"
+      echo_content red "---> Redis 运行异常，运行日志如下："
       docker logs trojan-panel-redis
     fi
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel$") && -z $(docker ps -q -f "name=^trojan-panel$" -f "status=running") ]]; then
-      echo_content red "---> The XWarp Backend is running abnormally and the running log is as follows:"
+      echo_content red "---> XWarp 后端运行异常，运行日志如下："
       if [[ -f ${TROJAN_PANEL_LOGS}trojan-panel.log ]]; then
         tail -n 20 ${TROJAN_PANEL_LOGS}trojan-panel.log | grep error
       else
@@ -1805,11 +1805,11 @@ failure_testing() {
       fi
     fi
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel-ui$") && -z $(docker ps -q -f "name=^trojan-panel-ui$" -f "status=running") ]]; then
-      echo_content red "---> The XWarp Frontend is running abnormally and the running log is as follows:"
+      echo_content red "---> XWarp 前端运行异常，运行日志如下："
       docker logs trojan-panel-ui
     fi
     if [[ -n $(docker ps -a -q -f "name=^trojan-panel-core$") && -z $(docker ps -q -f "name=^trojan-panel-core$" -f "status=running") ]]; then
-      echo_content red "---> The XWarp Core is running abnormally and the running log is as follows:"
+      echo_content red "---> XWarp 核心运行异常，运行日志如下："
       if [[ -f ${TROJAN_PANEL_CORE_LOGS}trojan-panel.log ]]; then
         tail -n 20 ${TROJAN_PANEL_CORE_LOGS}trojan-panel.log | grep error
       else
@@ -1817,16 +1817,16 @@ failure_testing() {
       fi
     fi
   fi
-  echo_content green "---> Troubleshooting ended"
+  echo_content green "---> 故障检测结束"
 }
 
 log_query() {
   while :; do
-    echo_content skyBlue "Applications that can query logs are as follows:"
-    echo_content yellow "1. XWarp Backend"
-    echo_content yellow "2. XWarp Frontend"
-    echo_content yellow "3. Quit"
-    read -r -p "Please select an application (default: 3): " select_log_query_type
+    echo_content skyBlue "可查询日志的应用如下："
+    echo_content yellow "1. XWarp 后端"
+    echo_content yellow "2. XWarp 前端"
+    echo_content yellow "3. 退出"
+    read -r -p "请选择应用（默认：3）：" select_log_query_type
     [[ -z "${select_log_query_type}" ]] && select_log_query_type=3
 
     case ${select_log_query_type} in
@@ -1840,19 +1840,19 @@ log_query() {
       break
       ;;
     *)
-      echo_content red "No such option"
+      echo_content red "没有这个选项"
       continue
       ;;
     esac
 
-    read -r -p "Please enter the number of rows to query (default: 20): " select_log_query_line_type
+    read -r -p "请输入要查询的行数（默认：20）：" select_log_query_line_type
     [[ -z "${select_log_query_line_type}" ]] && select_log_query_line_type=20
 
     if [[ -f ${log_file_path} ]]; then
-      echo_content skyBlue "The log is as follows:"
+      echo_content skyBlue "日志如下："
       tail -n ${select_log_query_line_type} ${log_file_path}
     else
-      echo_content red "No log file exists"
+      echo_content red "日志文件不存在"
     fi
   done
 }
@@ -1860,15 +1860,15 @@ log_query() {
 version_query() {
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-ui$") && -n $(docker ps -q -f "name=^trojan-panel-ui$" -f "status=running") ]]; then
     trojan_panel_ui_current_version=$(docker exec trojan-panel-ui cat ${TROJAN_PANEL_UI_DATA}version)
-    echo_content yellow "The current version of XWarp Frontend is ${trojan_panel_ui_current_version} the latest version is ${trojan_panel_ui_latest_version}"
+    echo_content yellow "XWarp 前端当前版本为 ${trojan_panel_ui_current_version}，最新版本为 ${trojan_panel_ui_latest_version}"
   fi
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel$") && -n $(docker ps -q -f "name=^trojan-panel$" -f "status=running") ]]; then
     trojan_panel_current_version=$(docker exec trojan-panel ./trojan-panel -version)
-    echo_content yellow "The current version of XWarp Backend is ${trojan_panel_current_version} the latest version is ${trojan_panel_latest_version}"
+    echo_content yellow "XWarp 后端当前版本为 ${trojan_panel_current_version}，最新版本为 ${trojan_panel_latest_version}"
   fi
   if [[ -n $(docker ps -a -q -f "name=^trojan-panel-core$") && -n $(docker ps -q -f "name=^trojan-panel-core$" -f "status=running") ]]; then
     trojan_panel_core_current_version=$(docker exec trojan-panel-core ./trojan-panel-core -version)
-    echo_content yellow "The current version of XWarp Core is ${trojan_panel_core_current_version} the latest version is ${trojan_panel_core_latest_version}"
+    echo_content yellow "XWarp 核心当前版本为 ${trojan_panel_core_current_version}，最新版本为 ${trojan_panel_core_latest_version}"
   fi
 }
 
@@ -1882,16 +1882,16 @@ version_query() {
 auto_preflight() {
   local failed=0 resolved="" busy="" mem_mb=0 disk_gb=0
 
-  echo_content green "---> Preflight checks"
+  echo_content green "---> 安装前检查"
 
   if command -v getent >/dev/null 2>&1; then
     resolved="$(getent ahostsv4 "$domain" 2>/dev/null | awk '{print $1; exit}')"
   fi
   if [[ -n "$resolved" ]]; then
-    echo_content skyBlue "    DNS: ${domain} -> ${resolved}  ok"
+    echo_content skyBlue "    DNS：${domain} -> ${resolved}  正常"
   else
-    echo_content red "    DNS: ${domain} does not resolve yet"
-    echo_content yellow "    Add an A record for ${domain} pointing at this server and wait for it"
+    echo_content red "    DNS：${domain} 尚无法解析"
+    echo_content yellow "    请为 ${domain} 添加指向本服务器的 A 记录，并等待生效"
     failed=1
   fi
 
@@ -1899,17 +1899,17 @@ auto_preflight() {
     busy="$(lsof -nP -iTCP:80 -sTCP:LISTEN -t 2>/dev/null | head -n1)"
   fi
   if [[ -n "$busy" ]]; then
-    echo_content red "    Port 80 is in use (pid ${busy}); Caddy cannot obtain a certificate"
-    echo_content yellow "    Stop that service or use the manual menu to pick another port"
+    echo_content red "    80 端口已被占用（pid ${busy}）；Caddy 无法申请证书"
+    echo_content yellow "    请停止该服务，或使用手动菜单选择其他端口"
     failed=1
   else
-    echo_content skyBlue "    Port 80: free  ok"
+    echo_content skyBlue "    80 端口：空闲  正常"
   fi
 
   mem_mb="$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)"
   [[ -n "$mem_mb" ]] || mem_mb=0
   if (( mem_mb > 0 && mem_mb < 1800 )); then
-    echo_content yellow "    Memory: ${mem_mb} MB - adding a 2 GB swap file"
+    echo_content yellow "    内存：${mem_mb} MB，正在添加 2 GB 交换文件"
     if [[ ! -f /swapfile ]]; then
       if fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none 2>/dev/null; then
         chmod 600 /swapfile && mkswap /swapfile >/dev/null 2>&1 && swapon /swapfile 2>/dev/null
@@ -1917,16 +1917,16 @@ auto_preflight() {
       fi
     fi
   else
-    echo_content skyBlue "    Memory: ${mem_mb} MB  ok"
+    echo_content skyBlue "    内存：${mem_mb} MB  正常"
   fi
 
   disk_gb="$(df -P / 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}')"
   [[ -n "$disk_gb" ]] || disk_gb=0
   if (( disk_gb > 0 && disk_gb < 5 )); then
-    echo_content red "    Disk: ${disk_gb} GB free, at least 5 GB is required"
+    echo_content red "    磁盘：剩余 ${disk_gb} GB，至少需要 5 GB"
     failed=1
   else
-    echo_content skyBlue "    Disk: ${disk_gb} GB free  ok"
+    echo_content skyBlue "    磁盘：剩余 ${disk_gb} GB  正常"
   fi
 
   return $failed
@@ -1934,26 +1934,26 @@ auto_preflight() {
 
 auto_verify() {
   local failed=0
-  echo_content green "---> Connectivity checks"
+  echo_content green "---> 连通性检查"
 
   if docker exec trojan-panel-mariadb mysql -uroot -p"${mariadb_pas}" -e 'select 1' >/dev/null 2>&1; then
-    echo_content skyBlue "    MariaDB login  ok"
+    echo_content skyBlue "    MariaDB 登录  正常"
   else
-    echo_content red "    MariaDB login failed - the panels would connect but stay empty"
+    echo_content red "    MariaDB 登录失败 - 面板可以连接，但内容会是空的"
     failed=1
   fi
 
   if docker exec trojan-panel-redis redis-cli -a "${redis_pass}" ping 2>/dev/null | grep -q PONG; then
-    echo_content skyBlue "    Redis login  ok"
+    echo_content skyBlue "    Redis 登录  正常"
   else
-    echo_content red "    Redis login failed"
+    echo_content red "    Redis 登录失败"
     failed=1
   fi
 
   if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"${trojan_panel_port:-8081}" -sTCP:LISTEN -t >/dev/null 2>&1; then
-    echo_content skyBlue "    Backend API port  ok"
+    echo_content skyBlue "    后端 API 端口  正常"
   else
-    echo_content yellow "    Backend API port is not listening yet; it may still be starting"
+    echo_content yellow "    后端 API 端口尚未监听；服务可能仍在启动"
   fi
 
   return $failed
@@ -1964,29 +1964,29 @@ auto_summary() {
   [[ -f "$admin_pass_file" ]] && admin_pass="$(cat "$admin_pass_file")"
 
   echo_content red "\n=============================================================="
-  echo_content skyBlue "XWarp installation finished"
+  echo_content skyBlue "XWarp 安装完成"
   echo_content red "=============================================================="
   show_panel_access
-  echo_content yellow "Administrator user : sysadmin"
+  echo_content yellow "管理员用户名：sysadmin"
   if [[ -n "$admin_pass" ]]; then
-    echo_content yellow "Administrator pass : ${admin_pass}"
+    echo_content yellow "管理员密码：${admin_pass}"
   else
-    echo_content yellow "Administrator pass : see ${admin_pass_file}"
+    echo_content yellow "管理员密码：见 ${admin_pass_file}"
   fi
-  echo_content green "\n-- keep these, they are not shown again --"
-  echo_content yellow "MariaDB password   : ${mariadb_pas}"
-  echo_content yellow "Redis password     : ${redis_pass}"
-  echo_content yellow "Credentials file   : ${XWARP_INSTALL_ENV}"
+  echo_content green "\n-- 请保存以下信息，之后不再显示 --"
+  echo_content yellow "MariaDB 密码：${mariadb_pas}"
+  echo_content yellow "Redis 密码：${redis_pass}"
+  echo_content yellow "凭据文件：${XWARP_INSTALL_ENV}"
   echo_content red "=============================================================="
-  echo_content yellow "Change the administrator password after the first login."
-  echo_content yellow "If the panel is unreachable, allow its port in the cloud firewall."
+  echo_content yellow "首次登录后请修改管理员密码。"
+  echo_content yellow "若无法访问面板，请在云防火墙中放行其端口。"
 }
 
 maybe_reuse_install_env() {
   [[ -f "$XWARP_INSTALL_ENV" ]] || return 0
   load_install_env || return 0
-  echo_content yellow "---> Reusing the database passwords stored in ${XWARP_INSTALL_ENV}"
-  echo_content yellow "    Edit that file if you want different passwords."
+  echo_content yellow "---> 正在复用 ${XWARP_INSTALL_ENV} 中保存的数据库密码"
+  echo_content yellow "    如需更换密码，请编辑该文件。"
 }
 
 run_auto_install() {
@@ -1994,19 +1994,19 @@ run_auto_install() {
 
   clear
   echo_content red "\n=============================================================="
-  echo_content skyBlue "Fully automatic installation"
-  echo_content yellow "Only the domain is required; everything else is generated."
+  echo_content skyBlue "全自动安装"
+  echo_content yellow "只需填写域名，其余内容都会自动生成。"
   echo_content red "=============================================================="
 
   while :; do
-    read -r -p "Domain (the A record already points to this server): " auto_domain
+    read -r -p "域名（A 记录已指向本服务器）：" auto_domain
     auto_domain="${auto_domain//[[:space:]]/}"
     if [[ "$auto_domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
       break
     fi
-    echo_content red "Invalid domain, try again"
+    echo_content red "域名无效，请重试"
   done
-  read -r -p "Email for the certificate (optional): " auto_email
+  read -r -p "证书邮箱（可选）：" auto_email
 
   domain="$auto_domain"
   your_email="$auto_email"
@@ -2014,26 +2014,26 @@ run_auto_install() {
   ssl_module_type=1
 
   if load_install_env; then
-    echo_content yellow "---> Reusing the database passwords stored in ${XWARP_INSTALL_ENV}"
+    echo_content yellow "---> 正在复用 ${XWARP_INSTALL_ENV} 中保存的数据库密码"
   else
     mariadb_pas="$(random_secret)"
     redis_pass="$(random_secret)"
     save_install_env
-    echo_content yellow "---> Database passwords generated and stored in ${XWARP_INSTALL_ENV}"
+    echo_content yellow "---> 数据库密码已生成并保存在 ${XWARP_INSTALL_ENV}"
   fi
 
   export XWARP_AUTO=1
 
   if ! auto_preflight; then
-    echo_content red "---> Preflight failed. Fix the item above and run again; nothing has been installed."
+    echo_content red "---> 安装前检查未通过。请先处理上面的问题再重新运行；尚未安装任何组件。"
     export XWARP_AUTO=0
     return 1
   fi
 
   if command -v docker >/dev/null 2>&1 && [[ -n "$(docker ps -aq -f 'name=^trojan-panel' 2>/dev/null)" ]]; then
-    echo_content red "---> An existing XWarp installation was found."
-    echo_content yellow "    Automatic mode only handles a clean server; use the manual menu"
-    echo_content yellow "    (2 backend, 3 core, 1 frontend) to repair or continue."
+    echo_content red "---> 检测到已有 XWarp 安装。"
+    echo_content yellow "    自动模式只适用于全新服务器；请使用手动菜单"
+    echo_content yellow "    （2 后端、3 核心、1 前端）进行修复或继续安装。"
     export XWARP_AUTO=0
     return 1
   fi
@@ -2058,14 +2058,14 @@ run_auto_install() {
 choose_install_mode() {
   local mode=""
   echo_content red "\n=============================================================="
-  echo_content skyBlue "XWarp installation wizard"
+  echo_content skyBlue "XWarp 安装向导"
   echo_content red "=============================================================="
-  echo_content yellow "1. Fully automatic (recommended)"
-  echo_content yellow "   Enter the domain only; passwords and certificates are generated."
-  echo_content yellow "2. Manual"
-  echo_content yellow "   Choose each component yourself; the usual menu."
+  echo_content yellow "1. 全自动（推荐）"
+  echo_content yellow "   只需输入域名；密码和证书会自动生成。"
+  echo_content yellow "2. 手动"
+  echo_content yellow "   自行选择每个组件；即常规菜单。"
   while :; do
-    read -r -p "Please choose (default: 1): " mode
+    read -r -p "请选择（默认：1）：" mode
     mode="$(normalize_menu_choice "${mode:-1}")"
     case "$mode" in
       1)
@@ -2077,7 +2077,7 @@ choose_install_mode() {
         return 0
         ;;
       *)
-        echo_content red "No such option"
+        echo_content red "没有这个选项"
         ;;
     esac
   done
@@ -2091,12 +2091,12 @@ main() {
   depend_install
   clear
   echo_content red "\n=============================================================="
-  echo_content skyBlue "Private security tools: Debian 11+/Ubuntu 20.04+, Python 3.8+, Docker, systemd"
-  echo_content skyBlue "Version: v2.5.4"
-  echo_content skyBlue "Description: One click Install XWarp server"
-  echo_content skyBlue "Author: jonssonyan <https://jonssonyan.com>"
-  echo_content skyBlue "Github: https://github.com/howellxuKing"
-  echo_content skyBlue "Docs: https://github.com/howellxuKing"
+  echo_content skyBlue "私有安全工具：Debian 11+/Ubuntu 20.04+、Python 3.8+、Docker、systemd"
+  echo_content skyBlue "版本：v2.5.4"
+  echo_content skyBlue "说明：一键安装 XWarp 服务端"
+  echo_content skyBlue "作者：jonssonyan <https://jonssonyan.com>"
+  echo_content skyBlue "Github：https://github.com/howellxuKing"
+  echo_content skyBlue "文档：https://github.com/howellxuKing"
   echo_content red "\n=============================================================="
 
   # A fresh server gets the install-mode choice. An existing installation goes
@@ -2116,45 +2116,45 @@ main() {
     echo_content red "\n=============================================================="
   fi
 
-  echo_content yellow "1. Install XWarp Frontend"
-  echo_content yellow "2. Install XWarp Backend"
-  echo_content yellow "3. Install XWarp Core"
-  echo_content yellow "4. Install Caddy2+https"
-  echo_content yellow "5. Install Nginx"
-  echo_content yellow "6. Install MariaDB"
-  echo_content yellow "7. Install Redis"
+  echo_content yellow "1. 安装 XWarp 前端"
+  echo_content yellow "2. 安装 XWarp 后端"
+  echo_content yellow "3. 安装 XWarp 核心"
+  echo_content yellow "4. 安装 Caddy2+https"
+  echo_content yellow "5. 安装 Nginx"
+  echo_content yellow "6. 安装 MariaDB"
+  echo_content yellow "7. 安装 Redis"
   echo_content green "\n=============================================================="
-  echo_content yellow "8. Update XWarp Frontend"
-  echo_content yellow "9. Update XWarp Backend"
-  echo_content yellow "10. Update XWarp Core"
+  echo_content yellow "8. 更新 XWarp 前端"
+  echo_content yellow "9. 更新 XWarp 后端"
+  echo_content yellow "10. 更新 XWarp 核心"
   echo_content green "\n=============================================================="
-  echo_content yellow "11. Uninstall XWarp Frontend"
-  echo_content yellow "12. Uninstall XWarp Backend"
-  echo_content yellow "13. Uninstall XWarp Core"
-  echo_content yellow "14. Uninstall Caddy2+https"
-  echo_content yellow "15. Uninstall Nginx"
-  echo_content yellow "16. Uninstall MariaDB"
-  echo_content yellow "17. Uninstall Redis"
-  echo_content yellow "18. Uninstall all XWarp related containers"
+  echo_content yellow "11. 卸载 XWarp 前端"
+  echo_content yellow "12. 卸载 XWarp 后端"
+  echo_content yellow "13. 卸载 XWarp 核心"
+  echo_content yellow "14. 卸载 Caddy2+https"
+  echo_content yellow "15. 卸载 Nginx"
+  echo_content yellow "16. 卸载 MariaDB"
+  echo_content yellow "17. 卸载 Redis"
+  echo_content yellow "18. 卸载全部 XWarp 相关容器"
   echo_content green "\n=============================================================="
-  echo_content yellow "19. Modify XWarp Frontend port"
-  echo_content yellow "20. Refresh Redis cache"
-  echo_content yellow "21. Replace certificate"
-  echo_content yellow "22. Forgot sysadmin password"
+  echo_content yellow "19. 修改 XWarp 前端端口"
+  echo_content yellow "20. 刷新 Redis 缓存"
+  echo_content yellow "21. 更换证书"
+  echo_content yellow "22. 忘记 sysadmin 密码"
   echo_content green "\n=============================================================="
-  echo_content yellow "23. Fault detection"
-  echo_content yellow "24. Log query"
-  echo_content yellow "25. Version query"
-  echo_content yellow "26. Configure private HTTPS gateway"
-  echo_content yellow "27. Consistent database/config/image backup"
-  echo_content yellow "28. Restore a reviewed backup"
-  echo_content yellow "29. Restrict core management TCP ports"
-  echo_content yellow "30. Server health report"
-  echo_content yellow "31. Install health/certificate timers"
-  echo_content yellow "32. Enable optional 12-hour panel IP gate"
-  echo_content yellow "33. Enable public registration and subscription on port 443"
-  echo_content yellow "0. Quit"
-  read_menu_choice selectInstall_type "Please choose (0=quit): " 0 33 || return 0
+  echo_content yellow "23. 故障检测"
+  echo_content yellow "24. 日志查询"
+  echo_content yellow "25. 版本查询"
+  echo_content yellow "26. 配置私有 HTTPS 网关"
+  echo_content yellow "27. 一致性数据库/配置/镜像备份"
+  echo_content yellow "28. 恢复已审核的备份"
+  echo_content yellow "29. 限制核心管理 TCP 端口"
+  echo_content yellow "30. 服务器健康报告"
+  echo_content yellow "31. 安装健康检查/证书定时器"
+  echo_content yellow "32. 启用可选的 12 小时面板 IP 门禁"
+  echo_content yellow "33. 在 443 端口启用公开注册与订阅"
+  echo_content yellow "0. 退出"
+  read_menu_choice selectInstall_type "请选择（0=退出）：" 0 33 || return 0
   case ${selectInstall_type} in
   1)
     install_docker
@@ -2246,11 +2246,11 @@ main() {
     ;;
   26) secure_gateway ;;
   27) security_tool snapshot.py backup --quiesce ;;
-  28) read -r -p "Backup archive absolute path: " snapshot_archive
-      read -r -p "Confirm by typing the exact archive filename: " snapshot_confirm
+  28) read -r -p "备份归档的绝对路径：" snapshot_archive
+      read -r -p "请输入归档文件名以确认：" snapshot_confirm
       security_tool snapshot.py restore "$snapshot_archive" --confirm "$snapshot_confirm" ;;
-  29) read -r -p "Core management ports (default 8082,8100): " security_ports
-      read -r -p "Allowed backend IP/CIDR (empty = local only): " security_peer
+  29) read -r -p "核心管理端口（默认 8082,8100）：" security_ports
+      read -r -p "允许的后端 IP/CIDR（留空 = 仅本机）：" security_peer
       local -a security_args=(--apply --ports "${security_ports:-8082,8100}")
       [[ -n "$security_peer" ]] && security_args+=(--allow "$security_peer")
       security_tool firewall.py "${security_args[@]}" || return 1
@@ -2260,14 +2260,14 @@ main() {
         cp "$XWARP_INSTALL_DIR/systemd/xwarp-core-firewall.service" /etc/systemd/system/
         systemctl daemon-reload; systemctl enable xwarp-core-firewall.service
       else
-        echo "Policy applied for this boot. Place checkout in /opt/xwarp-install and repeat to persist it."
+        echo "策略已应用于本次启动。请将检出目录放到 /opt/xwarp-install 后再次执行，以持久保存该策略。"
       fi ;;
   30) security_tool diagnostics.py ;;
   31) install_security_units timers ;;
   32) install_security_units knock ;;
   33) security_tool public_surface.py --apply ;;
   0) return 0 ;;
-  *) echo_content red "No such option" ;;
+  *) echo_content red "没有这个选项" ;;
   esac
 }
 
