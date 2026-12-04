@@ -22,7 +22,9 @@ services:
       MYSQL_DATABASE: trojan_panel_db
       MYSQL_ROOT_PASSWORD: "${mariadb_pas}"
       TZ: Asia/Shanghai
-    command: --port=9507 --bind-address=${XWARP_MARIADB_BIND:-127.0.0.1}
+    # 10.7.3 defaults reserve 128M for the InnoDB pool, MyISAM key buffer, and Aria page cache.
+    # The chunk size keeps the 64M pool from being aligned back to 128M. Redo logs are unchanged.
+    command: --port=9507 --bind-address=${XWARP_MARIADB_BIND:-127.0.0.1} --innodb-buffer-pool-chunk-size=64M --innodb-buffer-pool-size=64M --performance-schema=OFF --key-buffer-size=16M --aria-pagecache-buffer-size=16M
 
   trojan-panel-redis:
     image: redis:6.2.7
