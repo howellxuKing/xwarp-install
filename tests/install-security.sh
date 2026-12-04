@@ -37,6 +37,16 @@ docker() {
 install_mariadb <<< $'\n\ntest-password' > /dev/null
 install_redis <<< $'\ntest-password' > /dev/null
 grep -q -- '--bind-address=127.0.0.1' "$CALL_LOG"
+grep -q -- '--innodb-buffer-pool-chunk-size=64M' "$CALL_LOG"
+grep -q -- '--innodb-buffer-pool-size=64M' "$CALL_LOG"
+grep -q -- '--performance-schema=OFF' "$CALL_LOG"
+grep -q -- '--key-buffer-size=16M' "$CALL_LOG"
+grep -q -- '--aria-pagecache-buffer-size=16M' "$CALL_LOG"
+grep -q -- 'mariadb:10.7.3' "$CALL_LOG"
+if grep -Eq -- 'innodb-log-file-size|innodb_log_file_size' "$CALL_LOG"; then
+  echo "Installer changed InnoDB redo log size" >&2
+  exit 1
+fi
 grep -q -- 'redis-server --bind 127.0.0.1 --protected-mode yes' "$CALL_LOG"
 
 # Remote deployments remain an explicit opt-in for newly created services.
@@ -45,6 +55,8 @@ XWARP_MARIADB_BIND=10.0.0.10 XWARP_REDIS_BIND=10.0.0.10 init_var
 install_mariadb <<< $'\n\ntest-password' > /dev/null
 install_redis <<< $'\ntest-password' > /dev/null
 grep -q -- '--bind-address=10.0.0.10' "$CALL_LOG"
+grep -q -- '--innodb-buffer-pool-size=64M' "$CALL_LOG"
+grep -q -- '--performance-schema=OFF' "$CALL_LOG"
 grep -q -- 'redis-server --bind 10.0.0.10 --protected-mode yes' "$CALL_LOG"
 
 # Existing services must not be recreated or silently have their bindings changed.

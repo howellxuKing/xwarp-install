@@ -1169,6 +1169,19 @@ install_mariadb() {
     ask mariadb_user "Please enter the username of MariaDB (default: root): " "root"
     ask_required mariadb_pas "Please enter the password of MariaDB (required): "
 
+    # MariaDB 10.7.3 reserves 128M each for the InnoDB pool, MyISAM key buffer,
+    # and Aria page cache. These caches fit the small InnoDB panel database on
+    # a 1GB VPS. The chunk size keeps the 64M pool from being aligned to 128M.
+    # Redo log size is left alone. Existing containers are not recreated here;
+    # menus 8/9/10 apply the same options through tools/upgrade.py.
+    local -a mariadb_memory_args=(
+      --innodb-buffer-pool-chunk-size=64M
+      --innodb-buffer-pool-size=64M
+      --performance-schema=OFF
+      --key-buffer-size=16M
+      --aria-pagecache-buffer-size=16M
+    )
+
     if [[ "${mariadb_user}" == "root" ]]; then
       docker pull mariadb:10.7.3 &&
         docker run -d --name trojan-panel-mariadb --restart always \
@@ -1180,7 +1193,8 @@ install_mariadb() {
           --port ${mariadb_port} \
           --bind-address="${mariadb_bind}" \
           --character-set-server=utf8mb4 \
-          --collation-server=utf8mb4_unicode_ci
+          --collation-server=utf8mb4_unicode_ci \
+          "${mariadb_memory_args[@]}"
     else
       docker pull mariadb:10.7.3 &&
         docker run -d --name trojan-panel-mariadb --restart always \
@@ -1194,7 +1208,8 @@ install_mariadb() {
           --port ${mariadb_port} \
           --bind-address="${mariadb_bind}" \
           --character-set-server=utf8mb4 \
-          --collation-server=utf8mb4_unicode_ci
+          --collation-server=utf8mb4_unicode_ci \
+          "${mariadb_memory_args[@]}"
     fi
 
     if [[ -n $(docker ps -q -f "name=^trojan-panel-mariadb$" -f "status=running") ]]; then
